@@ -86,6 +86,14 @@ src/
 - **No runtime CDN / remote code.** Only published, lockfile-pinned npm
   dependencies.
 
+## Device-protected vault keys
+
+`deriveVaultKey(blob, password)` returns the AES key for an existing Argon2id
+or scrypt vault. To verify the password, authenticate the ciphertext with
+`unsealVaultWithKey(blob, key)` before storing the key. Anyone who holds
+the key can decrypt the vault. Keep it in device-protected storage and clear
+the caller-owned key and plaintext buffers after use.
+
 ## Dependencies
 
 | Package | Why |

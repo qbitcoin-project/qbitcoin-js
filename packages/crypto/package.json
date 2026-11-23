@@ -1,6 +1,6 @@
 {
   "name": "@qbtc/crypto",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": false,
   "description": "Cryptographic core for wallets on the QBitcoin protocol — hashing, encoding, addresses, HD derivation (secp256k1 + Falcon-512), signing. Ships no chain constants: each chain injects its parameters via a ChainProfile.",
   "license": "MIT",
@@ -26,7 +26,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "prepack": "npm run build",
+    "prepack": "node -e \"require('node:fs').rmSync('dist', {recursive: true, force: true})\" && npm run build",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit"

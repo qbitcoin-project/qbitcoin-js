@@ -7,6 +7,7 @@
 import {
   CURRENT_KDF,
   deriveAppDataKey,
+  deriveVaultKey,
   HDKey,
   masterKeyFromSeed,
   mnemonicToSeed,
@@ -14,6 +15,7 @@ import {
   sealAppData,
   sealVault,
   unsealVault,
+  unsealVaultWithKey,
   validateMnemonic,
   VaultAuthError,
   VaultFormatError,
@@ -196,15 +198,87 @@ export class Vault {
           }
           check();
         }
-        const mnemonic = new TextDecoder().decode(decrypted);
-        if (!validateMnemonic(mnemonic)) throw new InvalidMnemonicError();
-        this.masterSeed = mnemonicToSeed(mnemonic);
-        this.startAutoLockTimer();
-        this.emit({ type: 'unlocked' });
+        this.openMnemonic(decrypted);
       } finally {
         decrypted.fill(0);
       }
     });
+  }
+
+  /** Verify the password against the current file before storing its key on a device. */
+  async enrollDeviceKey(password: string, store: (key: Uint8Array, serialized: string) => Promise<void>): Promise<void> {
+    return this.inSession(async (check) => {
+      if (!this.isUnlocked()) throw new WalletLockedError();
+      const serialized = await this.store.read();
+      check();
+      if (serialized === null) throw new VaultEmptyError();
+      const blob = parseBlob(serialized);
+      const key = await this.checkPassword(async () => {
+        const candidate = await deriveVaultKey(blob, password);
+        try {
+          const plain = await unsealVaultWithKey(blob, candidate);
+          plain.fill(0);
+          return candidate;
+        } catch (error) {
+          candidate.fill(0);
+          throw error;
+        }
+      });
+      try {
+        check();
+        this.resetPasswordThrottle();
+        await store(key, serialized);
+        const current = await this.store.read();
+        check();
+        if (current !== serialized) throw new WalletLockedError();
+      } finally {
+        key.fill(0);
+      }
+    });
+  }
+
+  /** The host checks the binding, authenticates the user and transfers ownership of the key. */
+  async unlockWithDeviceKey(read: (serialized: string) => Promise<Uint8Array>, authorize: () => void): Promise<void> {
+    return this.inSession(async (check) => {
+      if (this.isUnlocked()) throw new Error('Vault is already unlocked');
+      const serialized = await this.store.read();
+      check();
+      if (serialized === null) throw new VaultEmptyError();
+      const blob = parseBlob(serialized);
+      authorize();
+      const key = await read(serialized);
+      try {
+        check();
+        authorize();
+        const plain = await unsealVaultWithKey(blob, key);
+        try {
+          const current = await this.store.read();
+          check();
+          authorize();
+          if (current !== serialized) throw new WalletLockedError();
+          this.openMnemonic(plain, authorize);
+        } finally {
+          plain.fill(0);
+        }
+      } finally {
+        key.fill(0);
+      }
+    });
+  }
+
+  private openMnemonic(decrypted: Uint8Array, authorize?: () => void): void {
+    const mnemonic = new TextDecoder().decode(decrypted);
+    if (!validateMnemonic(mnemonic)) throw new InvalidMnemonicError();
+    const seed = mnemonicToSeed(mnemonic);
+    try {
+      authorize?.();
+    } catch (error) {
+      seed.fill(0);
+      throw error;
+    }
+    this.masterSeed = seed;
+    this.startAutoLockTimer();
+    this.emit({ type: 'unlocked' });
   }
 
   /**
@@ -283,6 +357,15 @@ export class Vault {
    * `UnlockThrottledError` during the shared password cooldown.
    */
   async revealMnemonic(password: string): Promise<string> {
+    return this.withVerifiedMnemonic(password, bytes => new TextDecoder().decode(bytes));
+  }
+
+  /** Reauthenticate an open session without returning any key or recovery words. */
+  async verifyPassword(password: string): Promise<void> {
+    return this.withVerifiedMnemonic(password, () => undefined);
+  }
+
+  private async withVerifiedMnemonic<T>(password: string, read: (bytes: Uint8Array) => T): Promise<T> {
     if (this.masterSeed === null) throw new WalletLockedError();
     return this.inSession(async (check) => {
       const stored = await this.store.read();
@@ -290,9 +373,11 @@ export class Vault {
       if (stored === null) throw new VaultEmptyError();
       const decrypted = await this.decryptMnemonic(parseBlob(stored), password);
       try {
+        const current = await this.store.read();
         check();
+        if (current !== stored) throw new WalletLockedError();
         this.resetPasswordThrottle();
-        return new TextDecoder().decode(decrypted);
+        return read(decrypted);
       } finally {
         decrypted.fill(0);
       }
@@ -418,10 +503,14 @@ export class Vault {
   // Callers own the returned buffer and reset the throttle only after their
   // generation check succeeds; a cancelled success must not clear failures.
   private async decryptMnemonic(blob: VaultBlob, password: string): Promise<Uint8Array> {
+    return this.checkPassword(() => unsealVault(blob, password));
+  }
+
+  private async checkPassword<T>(attempt: () => Promise<T>): Promise<T> {
     const wait = this.passwordBlockedUntil - Date.now();
     if (wait > 0) throw new UnlockThrottledError(wait);
     try {
-      return await unsealVault(blob, password);
+      return await attempt();
     } catch (e) {
       // Count an authentication failure even if lock() cancelled its session.
       // Otherwise interleaving locks with password checks could evade backoff.

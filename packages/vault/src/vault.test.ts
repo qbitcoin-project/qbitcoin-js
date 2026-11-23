@@ -442,3 +442,64 @@ describe('Vault — app-data label binding', () => {
     expect(() => new Vault(new InMemoryVaultStorage(), { autoLockMs: 0, appDataInfo: '' })).toThrow(RangeError);
   });
 });
+
+describe('device unlock', () => {
+  async function setup() {
+    const storage = new InMemoryVaultStorage();
+    const v = new Vault(storage, cfg(0));
+    await v.create(MNEMONIC, PASSWORD);
+    let saved: Uint8Array = new Uint8Array();
+    let borrowed: Uint8Array = new Uint8Array();
+    await v.enrollDeviceKey(PASSWORD, async (key, contents) => {
+      expect(contents).toBe(await storage.read());
+      borrowed = key;
+      saved = key.slice();
+    });
+    expect(borrowed).toEqual(new Uint8Array(32));
+    v.lock();
+    return { v, storage, saved };
+  }
+
+  it('opens the same wallet after restart, clears the key and emits the normal event', async () => {
+    const { storage, saved } = await setup();
+    const restarted = new Vault(storage, cfg(0));
+    const listener = vi.fn();
+    restarted.on(listener);
+    await restarted.unlockWithDeviceKey(async () => saved, () => {});
+    expect(restarted.isUnlocked()).toBe(true);
+    expect(listener).toHaveBeenCalledWith({ type: 'unlocked' });
+    expect(saved).toEqual(new Uint8Array(32));
+    await expect(restarted.revealMnemonic('incorrect')).rejects.toThrow(InvalidPasswordError);
+  });
+
+  it('verifies the current wallet password without exporting a secret or opening a locked vault', async () => {
+    const { v } = await setup();
+    await expect(v.verifyPassword(PASSWORD)).rejects.toThrow(WalletLockedError);
+    await v.unlock(PASSWORD);
+    await expect(v.verifyPassword(PASSWORD)).resolves.toBeUndefined();
+    for (let i = 0; i < 4; i++) await expect(v.verifyPassword('wrong')).rejects.toThrow(InvalidPasswordError);
+    await expect(v.revealMnemonic(PASSWORD)).rejects.toThrow(UnlockThrottledError);
+  });
+
+  it('requires the actual password for enrollment even in an open session', async () => {
+    const { v } = await setup();
+    await v.unlock(PASSWORD);
+    const save = vi.fn();
+    await expect(v.enrollDeviceKey('wrong', save)).rejects.toThrow(InvalidPasswordError);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it.each(['lock', 'revoke', 'replace', 'wrong key'])('discards the device result after %s', async cause => {
+    const { v, saved, storage } = await setup();
+    let revoked = false;
+    await expect(v.unlockWithDeviceKey(async () => {
+      if (cause === 'lock') v.lock();
+      if (cause === 'replace') await storage.write('different');
+      if (cause === 'revoke') revoked = true;
+      if (cause === 'wrong key') saved.fill(13);
+      return saved;
+    }, () => { if (revoked) throw new Error('revoked'); })).rejects.toThrow();
+    expect(v.isUnlocked()).toBe(false);
+    expect(saved).toEqual(new Uint8Array(32));
+  });
+});

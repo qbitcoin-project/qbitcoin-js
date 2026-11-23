@@ -11,7 +11,7 @@
 // without breaking existing vaults.
 //
 // Security model:
-//   - Password is the ONLY secret protecting the seed.
+//   - A host retaining the derived key must protect it like the decrypted vault.
 //   - Brute-force is expected; the memory-hard KDF makes it expensive.
 //   - The blob can be exfiltrated (e.g. via cloud sync of chrome.storage)
 //     without compromising funds, ASSUMING the password is strong.
@@ -224,37 +224,44 @@ export async function unsealVault(
   blob: VaultBlob,
   password: string,
 ): Promise<Uint8Array> {
-  if (blob.v !== 1) {
-    throw new VaultFormatError(`Unsupported version: ${blob.v}`);
+  const key = await deriveVaultKey(blob, password);
+  try {
+    return await unsealVaultWithKey(blob, key);
+  } finally {
+    key.fill(0);
   }
+}
 
+/** Derive the key for this blob. The caller owns and wipes the returned bytes. */
+export async function deriveVaultKey(blob: VaultBlob, password: string): Promise<Uint8Array> {
+  if (blob.v !== 1) throw new VaultFormatError(`Unsupported version: ${blob.v}`);
   let salt: Uint8Array;
+  try {
+    salt = base64.decode(blob.salt);
+  } catch {
+    throw new VaultFormatError('Invalid base64 salt');
+  }
+  if (blob.kdf === 'argon2id') return deriveArgon2idKey(password, salt, blob.kdfParams);
+  if (blob.kdf === 'scrypt') return deriveKey(password, salt, blob.kdfParams);
+  throw new VaultFormatError('Unsupported KDF');
+}
+
+/** Authenticate and decrypt a vault with its previously derived key. */
+export async function unsealVaultWithKey(blob: VaultBlob, key: Uint8Array): Promise<Uint8Array> {
+  if (blob.v !== 1 || (blob.kdf !== 'argon2id' && blob.kdf !== 'scrypt')) {
+    throw new VaultFormatError('Unsupported version or KDF');
+  }
   let iv: Uint8Array;
   let ciphertext: Uint8Array;
   try {
-    salt = base64.decode(blob.salt);
     iv = base64.decode(blob.iv);
     ciphertext = base64.decode(blob.ciphertext);
-  } catch (e) {
-    throw new VaultFormatError(`Invalid base64: ${(e as Error).message}`);
+  } catch {
+    throw new VaultFormatError('Invalid base64 ciphertext or IV');
   }
-
-  let key: Uint8Array;
-  if (blob.kdf === 'argon2id') {
-    key = deriveArgon2idKey(password, salt, blob.kdfParams);
-  } else if (blob.kdf === 'scrypt') {
-    key = await deriveKey(password, salt, blob.kdfParams);
-  } else {
-    throw new VaultFormatError(
-      `Unsupported KDF: ${String((blob as { kdf?: unknown }).kdf)}`,
-    );
-  }
-
   try {
     return await aesGcmDecrypt(key, iv, ciphertext);
   } catch {
-    // Web Crypto throws a generic OperationError on auth failure — could be
-    // wrong password or tampered ciphertext. We don't distinguish.
     throw new VaultAuthError();
   }
 }

@@ -6,6 +6,8 @@ import {
   VaultAuthError,
   VaultFormatError,
   deriveKey,
+  deriveVaultKey,
+  unsealVaultWithKey,
   sealVault,
   unsealVault,
   type VaultBlob,
@@ -151,5 +153,18 @@ describe('vault layout constants', () => {
   it('salt is 16 bytes; IV is 12 bytes (Web Crypto standard)', () => {
     expect(SALT_BYTES).toBe(16);
     expect(IV_BYTES).toBe(12);
+  });
+});
+
+describe('vault key authentication', () => {
+  it.each([
+    { kdf: 'argon2id' as const, params: FAST_ARGON },
+    { kdf: 'scrypt' as const, params: FAST_SCRYPT },
+  ])('supports a key derived from a $kdf file', async options => {
+    const blob = await sealVault(SEED, PASSWORD, options);
+    const key = await deriveVaultKey(blob, PASSWORD);
+    expect(await unsealVaultWithKey(blob, key)).toEqual(SEED);
+    key.fill(0);
+    await expect(unsealVaultWithKey(blob, key)).rejects.toThrow(VaultAuthError);
   });
 });

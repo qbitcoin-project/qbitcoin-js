@@ -154,6 +154,8 @@ export {
   deriveKey,
   sealVault,
   unsealVault,
+  deriveVaultKey,
+  unsealVaultWithKey,
   type Argon2idParams,
   type ScryptParams,
   type SealOptions,

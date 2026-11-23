@@ -14,7 +14,7 @@ dependencies. Ships compiled ESM, TypeScript declarations and sources.
 pnpm add @qbtc/vault @qbtc/crypto
 ```
 
-`@qbtc/crypto` is a peer dependency (`^1.1.0`): the vault uses the copy your
+`@qbtc/crypto` is a peer dependency (`^1.2.0`): the vault uses the copy your
 application already has, so the `HDKey` it returns and the crypto errors it
 propagates are the same classes you import yourself. Pin both packages to
 exact versions.
@@ -67,10 +67,13 @@ same interface. The package has no default storage key or file path.
 | `isUnlocked()` | Synchronously reports whether this instance holds a seed. |
 | `create(mnemonic, password)` | Validates a BIP-39 phrase, refuses to overwrite storage, then persists and unlocks. |
 | `unlock(password)` | Opens an existing vault. When already unlocked, refreshes the timer without checking the password again. |
+| `enrollDeviceKey(password, save)` | Checks the current password in an open session. The host stores the borrowed AES key with device authentication and binds it to the supplied encrypted file. Treat this binding as provisional until enrollment resolves. If enrollment rejects, discard the provisional binding. The vault clears the key after the callback. |
+| `unlockWithDeviceKey(read, authorize)` | The host checks the file binding and obtains its key after fresh authentication. The vault takes ownership of the returned bytes, authenticates the current file and clears the key. The synchronous authorization callback must throw on cancellation or expiry, including immediately before the session opens. |
 | `lock(reason?)` | Immediately wipes the resident seed and cancels earlier session operations. Reason is `manual` (default) or `timeout`. |
 | `destroy()` | Immediately wipes the seed, cancels earlier session work and queues deletion of the stored blob. |
 | `changePassword(oldPassword, newPassword)` | Re-encrypts the mnemonic; works locked or unlocked and preserves that state unless a lock occurs. |
 | `revealMnemonic(password)` | Requires an unlocked vault and a fresh correct password. |
+| `verifyPassword(password)` | Reauthenticates an unlocked session using the shared password throttle and returns no secret data. |
 | `getMasterKey()` | Returns a new secret BIP-32 HDKey; the caller owns its lifetime. |
 | `sealData(plaintext)` / `openData(blob)` | Encrypt/decrypt strings using a key derived from the primary seed and appDataInfo. Require unlock. A lock during `sealData` does not discard the finished ciphertext; a lock during `openData` withholds the plaintext. |
 | `noteActivity()` | Refreshes the internal timer when unlocked. |
@@ -88,7 +91,7 @@ Storage errors propagate unchanged, except for a best-effort KDF upgrade.
 
 ## Password attempt limits
 
-`unlock`, `revealMnemonic` and `changePassword` share one failure counter
+`unlock`, `enrollDeviceKey`, `verifyPassword`, `revealMnemonic` and `changePassword` share one failure counter
 and cooldown in each Vault instance. The first three authentication failures
 have no added delay. After the fourth failure, the cooldown is one second;
 further failures increase it to 2, 4, 8, 16 and then at most 30 seconds.
