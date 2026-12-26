@@ -135,6 +135,32 @@ describe('BtcEsploraClient', () => {
     expect(fetchImpl.mock.calls[0]![0]).toBe(`${BASE}/tx/${'dd'.repeat(32)}/status`);
   });
 
+  it('transactionHex returns the raw transaction as the explorer sent it', async () => {
+    const txid = 'ab'.repeat(32);
+    const fetchImpl = vi.fn().mockResolvedValue(text('0200000000010AFF\n'));
+    await expect(client(fetchImpl).transactionHex(txid)).resolves.toBe('0200000000010AFF');
+    expect(fetchImpl.mock.calls[0]![0]).toBe(`${BASE}/tx/${txid}/hex`);
+  });
+
+  it.each([
+    ['an empty body', ''],
+    ['half a byte', '020'],
+    ['an error page', '<html>busy</html>'],
+    ['two lines', '0200\n0100'],
+  ])('transactionHex rejects %s', async (_name, body) => {
+    const fetchImpl = vi.fn().mockResolvedValue(text(body));
+    await expect(client(fetchImpl).transactionHex('ab'.repeat(32))).rejects.toMatchObject({
+      code: 'malformed_response',
+    });
+  });
+
+  it('transactionHex reports an unknown transaction as an HTTP error', async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(text('Transaction not found', 404));
+    await expect(client(fetchImpl).transactionHex('ab'.repeat(32))).rejects.toMatchObject({
+      code: 'http_4xx',
+    });
+  });
+
   it('broadcast POSTs the raw hex and returns the trimmed txid', async () => {
     const txid = 'ab'.repeat(32);
     const fetchImpl = vi.fn().mockResolvedValue(text(`${txid}\n`));

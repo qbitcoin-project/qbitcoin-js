@@ -39,7 +39,12 @@ export function btcEsploraDefaultsFor(network: 'mainnet' | 'testnet'): readonly 
 export interface BtcUtxo {
   readonly txid: string;
   readonly vout: number;
-  /** Value in satoshi. */
+  /**
+   * Value in satoshi, as the explorer reports it. NOT verified, and a legacy
+   * signature does not cover it: if it is too low, the difference becomes the
+   * miner fee. Before signing, take the amount from the funding transaction
+   * (`transactionHex`).
+   */
   readonly value: bigint;
   readonly confirmed: boolean;
   readonly blockHeight?: number;
@@ -166,6 +171,24 @@ export class BtcEsploraClient {
     }
     if (out.size === 0) throw this.malformed('/fee-estimates', 'no usable entries');
     return out;
+  }
+
+  /**
+   * The raw transaction as hex, segwit data included. A signer needs it to
+   * learn the true amount of a deposit (`signBtcP2pkhSpend` in @qbtc/crypto).
+   * Only the hex form is checked here: the caller must verify that the bytes
+   * hash to `txid`, as `signBtcP2pkhSpend` does.
+   */
+  async transactionHex(txid: string): Promise<string> {
+    const text = await request<string>(
+      { url: `${this.base}/tx/${txid}/hex`, expect: 'text' },
+      this.transport,
+    );
+    const hex = text.trim();
+    if (!/^(?:[0-9a-fA-F]{2})+$/.test(hex)) {
+      throw this.malformed('/tx/hex', `not a hex transaction: ${hex.slice(0, 80)}`);
+    }
+    return hex;
   }
 
   /** Confirmation status of a transaction. */

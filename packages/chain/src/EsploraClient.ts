@@ -253,8 +253,13 @@ export class EsploraClient {
     return parseTx(raw);
   }
 
-  /** `GET /api/tx/<txid>/hex` → the raw serialized transaction as a hex string.
-   *  Used by the advanced transaction view; fetched lazily, never for signing. */
+  /**
+   * `GET /api/tx/<txid>/hex` → the raw serialized transaction as a hex string.
+   *
+   * This is what a signer needs to learn the true amounts of the coins it
+   * spends (`assertSpend` in @qbtc/crypto). Only the hex form is checked here:
+   * the caller must verify that the bytes hash to `txid`, as `assertSpend` does.
+   */
   async getTransactionHex(txid: string): Promise<string> {
     requireNonEmpty(txid, 'txid');
     const hex = (

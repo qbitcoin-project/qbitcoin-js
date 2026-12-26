@@ -75,12 +75,18 @@ export interface Utxo {
   readonly txid: string;
   /** Output index in the source transaction. */
   readonly vout: number;
-  /** Value in atomic units (0 for token UTXOs). */
+  /**
+   * Value in atomic units (0 for token UTXOs), as the node reports it. NOT
+   * verified, and a signature does not cover it: if it is too low, the
+   * difference becomes the fee. Good for display and planning; before signing,
+   * take the amount from the funding transaction (`getTransactionHex`).
+   */
   readonly value: bigint;
   /** Confirmation state. Undefined fields → still in mempool. */
   readonly status: ConfirmationStatus;
   /** Token id (hex) when this UTXO is a token TRANSFER output; native coin
-   * UTXOs leave it undefined. */
+   * UTXOs leave it undefined. As unverified as `value`: a token the node does
+   * not mention would be burned. */
   readonly tokenId?: string;
   /** Token amount in atomic token units, present iff `tokenId` is set. */
   readonly tokenAmount?: bigint;
