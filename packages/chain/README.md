@@ -56,6 +56,14 @@ const node  = await client.getNodeStatus();
 const { txid, endpoint } = await client.broadcastTransaction(signedHex);
 ```
 
+**Amounts are reported, not proven.** `value` and the token fields of a UTXO
+are whatever the server says, and a signature does not cover them: if an amount
+is too low, the difference becomes the fee. Use them for display and planning.
+Before signing, fetch the transaction behind every input —
+`getTransactionHex(txid)` here, `transactionHex(txid)` on `BtcEsploraClient` —
+and hand the bytes to the signing functions of `@qbtc/crypto` 2.x, which check
+their hash and read the amounts from them.
+
 An empty `endpoints` list is legitimate (the app boots, requests fail
 with `ChainError` until the user configures a node).
 
@@ -84,7 +92,7 @@ doesn't help and complicates UX.
 ## Bitcoin side (upgrade flows)
 
 `BtcEsploraClient` is a thin client for public Bitcoin Esplora instances
-(address stats, UTXOs, fee estimates, broadcast) used by BTC→native
+(address stats, UTXOs, raw transactions, fee estimates, broadcast) used by BTC→native
 conversion flows. `btcEsploraDefaultsFor(network)` returns sensible public
 defaults (mempool.space; testnet = testnet4) — overridable per call site.
 

@@ -27,6 +27,9 @@ sharing them safe:
   BIP-32, BIP-39 and Bitcoin test vectors for the standard parts,
   byte-exact fixtures for the protocol-specific ones — and the suites run
   on every change.
+- **Signing does not trust the server.** A signature does not cover the
+  amounts it spends, so the signing functions read them from the funding
+  transactions themselves and refuse any fee the user did not approve.
 - **The packages carry no chain constants.** Address magic, derivation
   schemes, HKDF labels, message magic, conversion and fork parameters are
   supplied by the consumer as a `ChainProfile`. The same code serves
@@ -95,7 +98,7 @@ convenience, not a requirement. The full API is documented per package:
 - **Pure ESM, side-effect free.** All packages declare
   `"sideEffects": false`, so bundlers drop whatever you don't import. A
   page that needs only addresses, WIF and Bitcoin transactions bundles to
-  about 47 KB minified with no Falcon code at all — the WASM glue is
+  about 50 KB minified with no Falcon code at all — the WASM glue is
   loaded lazily and only reaches bundles that call Falcon.
 - **Audited primitives underneath.** secp256k1, hashing, BIP-32/39 and
   Base58 come from `@noble/curves`, `@noble/hashes` and `@scure/*`.

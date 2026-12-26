@@ -14,7 +14,7 @@ dependencies. Ships compiled ESM, TypeScript declarations and sources.
 pnpm add @qbtc/vault @qbtc/crypto
 ```
 
-`@qbtc/crypto` is a peer dependency (`^1.2.0`): the vault uses the copy your
+`@qbtc/crypto` is a peer dependency (`^1.2.0 || ^2.0.0`): the vault uses the copy your
 application already has, so the `HDKey` it returns and the crypto errors it
 propagates are the same classes you import yourself. Pin both packages to
 exact versions.

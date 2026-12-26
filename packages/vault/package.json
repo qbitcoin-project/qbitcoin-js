@@ -1,6 +1,6 @@
 {
   "name": "@qbtc/vault",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": false,
   "description": "Password-protected BIP-39 seed storage with locking, lifecycle events and encrypted application data. Storage and application-specific parameters are supplied by the consumer.",
   "license": "MIT",
@@ -32,10 +32,10 @@
     "typecheck": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@qbtc/crypto": "^1.2.0"
+    "@qbtc/crypto": "^1.2.0 || ^2.0.0"
   },
   "devDependencies": {
-    "@qbtc/crypto": "1.2.0",
+    "@qbtc/crypto": "2.0.0",
     "@types/node": "24.10.1",
     "typescript": "5.9.3",
     "vitest": "3.0.5"
