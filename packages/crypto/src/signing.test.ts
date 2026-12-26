@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ALGO_ID, SIGHASH } from './constants.js';
 import { fromHex, toHex } from './encoding/hex.js';
+import { sha256d, standardTx, tokenTx, transferData } from './funding.fixtures.js';
 import {
   FALCON512_SEED_BYTES,
   falcon512KeygenFromSeed,
@@ -9,6 +10,7 @@ import { getPublicKey } from './secp256k1.js';
 import {
   decodeSiglistEntry,
   encodeSiglistEntry,
+  signInputsUnchecked,
   signTransaction,
   signWithAlgorithm,
   verifySiglistEntry,
@@ -16,6 +18,7 @@ import {
 import { scriptP2PK } from './script.js';
 import {
   TX_TYPE_STANDARD,
+  TX_TYPE_TOKENS,
   serialize,
   sighash,
   type Transaction,
@@ -128,9 +131,9 @@ describe('signWithAlgorithm', () => {
   });
 });
 
-describe('signTransaction — end-to-end (ECDSA)', () => {
+describe('signInputsUnchecked — end-to-end (ECDSA)', () => {
   it('produces a valid signed transaction', async () => {
-    const signed = await signTransaction(TX_TEMPLATE, [
+    const signed = await signInputsUnchecked(TX_TEMPLATE, [
       { inputIndex: 0, privateKey: PRIV, publicKey: PUB, algo: 'ecdsa' },
     ]);
 
@@ -149,14 +152,14 @@ describe('signTransaction — end-to-end (ECDSA)', () => {
 
   it('is a pure function (does not mutate the input)', async () => {
     const before = JSON.stringify(TX_TEMPLATE, replacer);
-    await signTransaction(TX_TEMPLATE, [
+    await signInputsUnchecked(TX_TEMPLATE, [
       { inputIndex: 0, privateKey: PRIV, publicKey: PUB, algo: 'ecdsa' },
     ]);
     expect(JSON.stringify(TX_TEMPLATE, replacer)).toBe(before);
   });
 
   it('serializes to a valid transaction (can be passed to txid)', async () => {
-    const signed = await signTransaction(TX_TEMPLATE, [
+    const signed = await signInputsUnchecked(TX_TEMPLATE, [
       { inputIndex: 0, privateKey: PRIV, publicKey: PUB, algo: 'ecdsa' },
     ]);
     expect(() => serialize(signed)).not.toThrow();
@@ -164,7 +167,7 @@ describe('signTransaction — end-to-end (ECDSA)', () => {
   });
 
   it('signed signature verifies against the same digest and pubkey', async () => {
-    const signed = await signTransaction(TX_TEMPLATE, [
+    const signed = await signInputsUnchecked(TX_TEMPLATE, [
       { inputIndex: 0, privateKey: PRIV, publicKey: PUB, algo: 'ecdsa' },
     ]);
     const digest = sighash(TX_TEMPLATE);
@@ -173,7 +176,7 @@ describe('signTransaction — end-to-end (ECDSA)', () => {
   });
 
   it('verifySiglistEntry rejects entry against wrong digest', async () => {
-    const signed = await signTransaction(TX_TEMPLATE, [
+    const signed = await signInputsUnchecked(TX_TEMPLATE, [
       { inputIndex: 0, privateKey: PRIV, publicKey: PUB, algo: 'ecdsa' },
     ]);
     const entry = signed.inputs[0]!.siglist![0]!;
@@ -194,7 +197,7 @@ describe('signTransaction — end-to-end (ECDSA)', () => {
 
   it('rejects signer with out-of-range inputIndex', async () => {
     await expect(
-      signTransaction(TX_TEMPLATE, [
+      signInputsUnchecked(TX_TEMPLATE, [
         { inputIndex: 5, privateKey: PRIV, publicKey: PUB, algo: 'ecdsa' },
       ]),
     ).rejects.toThrow(RangeError);
@@ -202,7 +205,7 @@ describe('signTransaction — end-to-end (ECDSA)', () => {
 
   it('rejects duplicate signers for the same input', async () => {
     await expect(
-      signTransaction(TX_TEMPLATE, [
+      signInputsUnchecked(TX_TEMPLATE, [
         { inputIndex: 0, privateKey: PRIV, publicKey: PUB, algo: 'ecdsa' },
         { inputIndex: 0, privateKey: PRIV, publicKey: PUB, algo: 'ecdsa' },
       ]),
@@ -211,7 +214,7 @@ describe('signTransaction — end-to-end (ECDSA)', () => {
 
   it('rejects non-SIGHASH_ALL types', async () => {
     await expect(
-      signTransaction(
+      signInputsUnchecked(
         TX_TEMPLATE,
         [{ inputIndex: 0, privateKey: PRIV, publicKey: PUB, algo: 'ecdsa' }],
         SIGHASH.NONE,
@@ -224,7 +227,7 @@ describe('signTransaction — end-to-end (ECDSA)', () => {
       ...TX_TEMPLATE,
       inputs: [TX_TEMPLATE.inputs[0]!, { ...TX_TEMPLATE.inputs[0]!, vout: 7 }],
     };
-    const signed = await signTransaction(multiInput, [
+    const signed = await signInputsUnchecked(multiInput, [
       { inputIndex: 0, privateKey: PRIV, publicKey: PUB, algo: 'ecdsa' },
     ]);
     expect(signed.inputs[0]!.siglist).toBeDefined();
@@ -232,12 +235,12 @@ describe('signTransaction — end-to-end (ECDSA)', () => {
   });
 });
 
-describe('signTransaction — end-to-end (Falcon-512)', () => {
+describe('signInputsUnchecked — end-to-end (Falcon-512)', () => {
   it('produces a valid Falcon-signed transaction and verifies it', async () => {
     const { publicKey, privateKey } = await falcon512KeygenFromSeed(
       new Uint8Array(FALCON512_SEED_BYTES).fill(0xf1),
     );
-    const signed = await signTransaction(TX_TEMPLATE, [
+    const signed = await signInputsUnchecked(TX_TEMPLATE, [
       { inputIndex: 0, privateKey, publicKey, algo: 'falcon512' },
     ]);
 
@@ -263,7 +266,7 @@ describe('signTransaction — end-to-end (Falcon-512)', () => {
     const { publicKey, privateKey } = await falcon512KeygenFromSeed(
       new Uint8Array(FALCON512_SEED_BYTES).fill(0xf2),
     );
-    const signed = await signTransaction(TX_TEMPLATE, [
+    const signed = await signInputsUnchecked(TX_TEMPLATE, [
       { inputIndex: 0, privateKey, publicKey, algo: 'falcon512' },
     ]);
     const hex = toHex(serialize(signed));
@@ -282,7 +285,7 @@ describe('signTransaction — end-to-end (Falcon-512)', () => {
     const falconKp = await falcon512KeygenFromSeed(
       new Uint8Array(FALCON512_SEED_BYTES).fill(0xfb),
     );
-    const signed = await signTransaction(twoInputTx, [
+    const signed = await signInputsUnchecked(twoInputTx, [
       { inputIndex: 0, privateKey: PRIV, publicKey: PUB, algo: 'ecdsa' },
       {
         inputIndex: 1,
@@ -305,6 +308,67 @@ describe('signTransaction — end-to-end (Falcon-512)', () => {
       toHex(scriptP2PK(falconKp.publicKey)),
     );
     expect(() => serialize(signed)).not.toThrow();
+  });
+});
+
+describe('signTransaction — the spend check', () => {
+  const coin = standardTx([{ value: 100_000_000 }]);
+  const other = standardTx([{ value: 5_000 }]);
+  const signer = (inputIndex: number) => ({ inputIndex, privateKey: PRIV, publicKey: PUB, algo: 'ecdsa' as const });
+  const spend = (funding: readonly Uint8Array[], value: bigint): Transaction => ({
+    txType: TX_TYPE_STANDARD,
+    inputs: funding.map((raw) => ({ txid: sha256d(raw), vout: 0 })),
+    outputs: [{ value, scripthash: new Uint8Array(20).fill(0x22) }],
+  });
+
+  it('signs exactly as before when the proof holds', async () => {
+    const tx = spend([coin], 99_999_792n);
+    const signed = await signTransaction(tx, [signer(0)], { funding: [coin], fee: 208n });
+    expect(toHex(serialize(signed))).toBe(toHex(serialize(await signInputsUnchecked(tx, [signer(0)]))));
+    expect(await verifySiglistEntry(signed.inputs[0]!.siglist![0]!, sighash(tx), PUB)).toBe(true);
+  });
+
+  it('refuses when a server understated the coin', async () => {
+    const tx = spend([coin], 999_792n);
+    await expect(signTransaction(tx, [signer(0)], { funding: [coin], fee: 208n })).rejects.toMatchObject({
+      name: 'SpendCheckError',
+      code: 'fee_mismatch',
+    });
+  });
+
+  it('needs the funding of inputs it does not sign', async () => {
+    const tx = spend([coin, other], 100_004_000n);
+    await expect(signTransaction(tx, [signer(0)], { funding: [coin], fee: 1_000n })).rejects.toMatchObject({
+      code: 'funding_missing',
+    });
+    const signed = await signTransaction(tx, [signer(0)], { funding: [coin, other], fee: 1_000n });
+    expect(signed.inputs[0]!.siglist).toBeDefined();
+    expect(signed.inputs[1]!.siglist).toBeUndefined();
+  });
+
+  it('refuses a call written for 1.x instead of signing', async () => {
+    const old = signTransaction as unknown as (...args: unknown[]) => Promise<Transaction>;
+    const tx = spend([coin], 99_999_792n);
+    await expect(old(tx, [signer(0)])).rejects.toThrow(/spend proof is required/);
+    await expect(old(tx, [signer(0)], SIGHASH.ALL, true)).rejects.toThrow(/spend proof is required/);
+  });
+
+  it('passes the sighash type and the token verdict on', async () => {
+    const held = tokenTx([{ value: 700, data: transferData(5) }], 'ab'.repeat(32));
+    const tx: Transaction = {
+      txType: TX_TYPE_TOKENS,
+      tokenHash: fromHex('ab'.repeat(32)),
+      inputs: [{ txid: sha256d(held), vout: 0 }],
+      outputs: [{ value: 0n, scripthash: new Uint8Array(20), data: fromHex(transferData(5)) }],
+    };
+    const proof = { funding: [held], fee: 700n };
+    for (const commits of [true, false]) {
+      const signed = await signTransaction(tx, [signer(0)], proof, SIGHASH.ALL, commits);
+      const digest = sighash(tx, SIGHASH.ALL, commits);
+      expect(await verifySiglistEntry(signed.inputs[0]!.siglist![0]!, digest, PUB)).toBe(true);
+    }
+    await expect(signTransaction(tx, [signer(0)], proof)).rejects.toThrow(/commitsTokenId/);
+    await expect(signTransaction(tx, [signer(0)], proof, SIGHASH.NONE, true)).rejects.toThrow(/SIGHASH_ALL/);
   });
 });
 

@@ -10,10 +10,12 @@
 
 import { ALGO_ID, type Algorithm, SIGHASH } from './constants.js';
 import * as falcon from './falcon512.js';
+import { assertSpend } from './funding.js';
 import { SchnorrDisabledError, isSchnorrEnabled } from './features.js';
 import * as schnorr from './schnorr.js';
 import { scriptP2PK } from './script.js';
 import * as ecdsa from './secp256k1.js';
+import type { SpendProof } from './spendCheck.js';
 import { sighash, type Transaction, type TxInput } from './transaction.js';
 
 /**
@@ -72,8 +74,12 @@ export interface SigningInput {
 }
 
 /**
- * Produce a fully-signed copy of `tx`. Pure function: input `tx` is not
- * mutated.
+ * Check what `tx` spends, then produce a signed copy of it. Pure function:
+ * input `tx` is not mutated.
+ *
+ * Nothing is signed unless `assertSpend(tx, proof)` passes: the amounts come
+ * from the funding transactions themselves and the fee is exactly the one the
+ * user approved. Otherwise throws `SpendCheckError`.
  *
  * For each `SigningInput`, this function:
  *   1. Computes the sighash (same for every input under SIGHASH_ALL).
@@ -81,7 +87,8 @@ export interface SigningInput {
  *   3. Wraps the raw signature in the `[sighash][algo][sig]` envelope.
  *   4. Attaches the siglist and a P2PK redeem script to that input.
  *
- * Inputs without a matching `SigningInput` are left untouched.
+ * Inputs without a matching `SigningInput` are left untouched, but `proof`
+ * has to cover them too: their amounts are part of the fee.
  *
  * Async because Falcon-512 lives in a WASM module and we need to await
  * its loading on first use. ECDSA signing is itself synchronous; only
@@ -90,9 +97,25 @@ export interface SigningInput {
 export async function signTransaction(
   tx: Transaction,
   signers: ReadonlyArray<SigningInput>,
+  proof: SpendProof,
   sighashType: number = SIGHASH.ALL,
   // Required for token transfers: whether the sign data commits the token
   // id (sighashCommitsTokenId(network) at signing time). See transaction.ts.
+  commitsTokenId?: boolean,
+): Promise<Transaction> {
+  assertSpend(tx, proof);
+  return signInputsUnchecked(tx, signers, sighashType, commitsTokenId);
+}
+
+/**
+ * The signing itself, without the spend check. Internal — not part of the
+ * package API: it would sign away whatever a server failed to mention. Tests
+ * use it to sign fixed vectors whose funding transactions do not exist.
+ */
+export async function signInputsUnchecked(
+  tx: Transaction,
+  signers: ReadonlyArray<SigningInput>,
+  sighashType: number = SIGHASH.ALL,
   commitsTokenId?: boolean,
 ): Promise<Transaction> {
   if (sighashType !== SIGHASH.ALL) {
@@ -140,6 +163,9 @@ export async function signTransaction(
  * Sign `digest` with the given algorithm. Dispatcher used by
  * `signTransaction`; exposed for callers that already have a digest
  * (e.g., for a provider's signMessage call).
+ *
+ * A digest says nothing about amounts. Before signing one that came from
+ * `sighash`, call `assertSpend` — here nobody else will.
  *
  * For protocol consistency, callers MUST pass a 32-byte digest — the
  * algorithm doesn't hash again on top. The chain's convention is

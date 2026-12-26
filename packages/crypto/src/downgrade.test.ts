@@ -13,6 +13,7 @@ import {
   signReclaimInput,
 } from './downgrade.js';
 import { fromHex, toHex } from './encoding/hex.js';
+import { sha256d, standardTx } from './funding.fixtures.js';
 import { hash160, hash256 } from './hashes.js';
 import { getPublicKey } from './secp256k1.js';
 import { serialize, sighash, TX_TYPE_STANDARD, txid, type Transaction } from './transaction.js';
@@ -155,15 +156,19 @@ describe('signReclaimInput', () => {
   const privateKey = fromHex('33'.repeat(32));
   const publicKey = getPublicKey(privateKey);
 
+  // The freeze being reclaimed: 386,322 in output 1.
+  const freezeTx = standardTx([{ value: 7 }, { value: 386_322, data: '66'.repeat(57) }]);
+  const proof = { funding: [freezeTx], fee: 322n };
+
   const reclaimTx = (): Transaction => ({
     txType: TX_TYPE_STANDARD,
-    inputs: [{ txid: fromHex('44'.repeat(32)), vout: 1 }],
+    inputs: [{ txid: sha256d(freezeTx), vout: 1 }],
     outputs: [{ value: 386_000n, scripthash: fromHex('55'.repeat(20)) }],
   });
 
   it('produces siglist [signature, pubkey, empty] and attaches the script', async () => {
     const script = freezeScript(LOCK_PUBKEY, FREEZE_SEC);
-    const signed = await signReclaimInput(reclaimTx(), { inputIndex: 0, privateKey, publicKey, algo: 'ecdsa' }, script);
+    const signed = await signReclaimInput(reclaimTx(), { inputIndex: 0, privateKey, publicKey, algo: 'ecdsa' }, script, proof);
     const input = signed.inputs[0]!;
     expect(input.siglist).toHaveLength(3);
     // OP_IF pops the LAST siglist element: empty = FALSE = the reclaim branch.
@@ -178,7 +183,7 @@ describe('signReclaimInput', () => {
 
   it('the signed transaction serializes and has a txid', async () => {
     const script = freezeScript(LOCK_PUBKEY, FREEZE_SEC);
-    const signed = await signReclaimInput(reclaimTx(), { inputIndex: 0, privateKey, publicKey, algo: 'ecdsa' }, script);
+    const signed = await signReclaimInput(reclaimTx(), { inputIndex: 0, privateKey, publicKey, algo: 'ecdsa' }, script, proof);
     const wire = serialize(signed);
     expect(wire.length).toBeGreaterThan(100);
     expect(txid(signed)).toHaveLength(32);
@@ -187,7 +192,23 @@ describe('signReclaimInput', () => {
   it('refuses a non-standard transaction and a missing input', async () => {
     const script = freezeScript(LOCK_PUBKEY, FREEZE_SEC);
     await expect(
-      signReclaimInput(reclaimTx(), { inputIndex: 5, privateKey, publicKey, algo: 'ecdsa' }, script),
+      signReclaimInput(reclaimTx(), { inputIndex: 5, privateKey, publicKey, algo: 'ecdsa' }, script, proof),
     ).rejects.toThrow(/missing input/);
+  });
+
+  it('refuses when a server understated the frozen amount', async () => {
+    const script = freezeScript(LOCK_PUBKEY, FREEZE_SEC);
+    const signer = { inputIndex: 0, privateKey, publicKey, algo: 'ecdsa' as const };
+    const planned: Transaction = { ...reclaimTx(), outputs: [{ value: 3_541n, scripthash: fromHex('55'.repeat(20)) }] };
+    await expect(signReclaimInput(planned, signer, script, proof)).rejects.toMatchObject({ code: 'fee_mismatch' });
+    await expect(signReclaimInput(reclaimTx(), signer, script, { funding: [], fee: 322n })).rejects.toMatchObject({
+      code: 'funding_missing',
+    });
+  });
+
+  it('refuses a call written for 1.x instead of signing', async () => {
+    const old = signReclaimInput as unknown as (...args: unknown[]) => Promise<Transaction>;
+    const signer = { inputIndex: 0, privateKey, publicKey, algo: 'ecdsa' };
+    await expect(old(reclaimTx(), signer, freezeScript(LOCK_PUBKEY, FREEZE_SEC))).rejects.toThrow(/spend proof is required/);
   });
 });

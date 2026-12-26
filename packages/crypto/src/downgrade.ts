@@ -41,11 +41,13 @@
 // Chain values (keys and windows) come from the consumer's ChainProfile
 // (`profile.downgrade`); everything here is generic mechanics.
 
+import { assertSpend } from './funding.js';
 import { hash160, hash256 } from './hashes.js';
 import { opPushdata } from './script.js';
 import { sighash, TX_TYPE_STANDARD, type Transaction, type TxInput, type TxOutput } from './transaction.js';
 import { encodeSiglistEntry, signWithAlgorithm, type SigningInput } from './signing.js';
 import { SIGHASH } from './constants.js';
+import type { SpendProof } from './spendCheck.js';
 
 // Opcode bytes (matching the node's script engine).
 const OP_1 = 0x51;
@@ -229,16 +231,17 @@ export function buildFreezeOutput(
 }
 
 /**
- * Sign ONE reclaim input (the ELSE branch of a freeze/downgrade output) in a
- * standard transaction. The siglist is [signature, pubkey, <empty>]: OP_IF
+ * Check what `tx` spends (`assertSpend`), then sign ONE reclaim input (the
+ * ELSE branch of a freeze/downgrade output) in a standard transaction. The siglist is [signature, pubkey, <empty>]: OP_IF
  * pops the empty element as FALSE and takes the ELSE branch; the revealed
  * script rides along as the input's redeem script. Other inputs are signed
- * separately (signTransaction for ordinary ones).
+ * separately (signTransaction for ordinary ones), but `proof` covers them all.
  */
 export async function signReclaimInput(
   tx: Transaction,
   signer: SigningInput,
   redeemScript: Uint8Array,
+  proof: SpendProof,
 ): Promise<Transaction> {
   if (tx.txType !== TX_TYPE_STANDARD) {
     throw new RangeError('A user reclaim is a standard transaction');
@@ -246,6 +249,7 @@ export async function signReclaimInput(
   if (signer.inputIndex < 0 || signer.inputIndex >= tx.inputs.length) {
     throw new RangeError(`Reclaim signer references missing input ${signer.inputIndex}`);
   }
+  assertSpend(tx, proof);
   const digest = sighash(tx, SIGHASH.ALL);
   const rawSig = await signWithAlgorithm(digest, signer.privateKey, signer.algo);
   const siglist = [
