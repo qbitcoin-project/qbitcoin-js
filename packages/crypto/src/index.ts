@@ -188,6 +188,19 @@ export {
   type TxOutput,
 } from './transaction.js';
 
+// What a transaction really spends — checked before signing.
+export {
+  assertSpend,
+  readSpentOutput,
+  type SpentOutput,
+  type SpentToken,
+} from './funding.js';
+export {
+  SpendCheckError,
+  type SpendCheckCode,
+  type SpendProof,
+} from './spendCheck.js';
+
 // Transaction signing.
 export {
   decodeSiglistEntry,
