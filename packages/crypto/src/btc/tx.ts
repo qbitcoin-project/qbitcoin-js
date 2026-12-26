@@ -16,6 +16,13 @@ import { encodeVarint } from '../encoding/varint.js';
 import { fromHex, toHex } from '../encoding/hex.js';
 import { hash160, hash256 } from '../hashes.js';
 import { getPublicKey, sign } from '../secp256k1.js';
+import {
+  SpendCheckError,
+  requireExactFee,
+  requireSpendProof,
+  type SpendProof,
+} from '../spendCheck.js';
+import { btcOutputAt, parseBtcFunding } from './funding.js';
 
 /** An unspent output reference. `txid` is display order (big-endian hex). */
 export interface BtcOutPoint {
@@ -216,7 +223,12 @@ function p2pkhScriptSig(derSig: Uint8Array, pubkey: Uint8Array): Uint8Array {
   return out;
 }
 
-export interface UnsignedBtcSpend {
+/**
+ * A spend together with its proof: `funding` holds the raw transaction behind
+ * every prevout (legacy or segwit, in any order), `fee` the exact fee in
+ * satoshi that the user approved.
+ */
+export interface UnsignedBtcSpend extends SpendProof {
   /** All prevouts being spent — every one must lock to `privateKey`'s P2PKH. */
   readonly prevouts: readonly BtcOutPoint[];
   readonly outputs: readonly BtcTxOutput[];
@@ -233,13 +245,49 @@ export interface UnsignedBtcSpend {
  * The compressed pubkey is derived from `privateKey`; input[0] therefore
  * carries `push(sig) push(compressed pubkey)`, which is exactly the shape
  * the node's no-OP_RETURN fallback credits — the built-in safety net.
+ *
+ * Nothing is signed unless the funding transactions show that every prevout
+ * is locked to this key and that inputs − outputs is exactly `spend.fee`.
+ * Otherwise throws `SpendCheckError`.
  */
 export function signBtcP2pkhSpend(
   spend: UnsignedBtcSpend,
   privateKey: Uint8Array,
 ): BtcTransaction {
+  requireSpendProof(spend);
   if (spend.prevouts.length === 0) throw new RangeError('no inputs to spend');
   if (spend.outputs.length === 0) throw new RangeError('no outputs');
+  const lock = toHex(scriptBtcP2pkhForPubkey(getPublicKey(privateKey)));
+  const funding = new Map(
+    spend.funding.map((raw) => {
+      const tx = parseBtcFunding(raw);
+      return [tx.txid, tx] as const;
+    }),
+  );
+  const spent = spend.prevouts.map(({ txid, vout }, i) => {
+    const tx = funding.get(txid.toLowerCase());
+    if (tx === undefined) {
+      throw new SpendCheckError('funding_missing', `Input ${i}: no funding transaction ${txid}`);
+    }
+    const output = btcOutputAt(tx, vout);
+    if (toHex(output.scriptPubKey) !== lock) {
+      throw new SpendCheckError('wrong_lock', `Input ${i}: ${txid}:${vout} is not locked to the signing key`);
+    }
+    return output;
+  });
+  requireExactFee(spent, spend.outputs, spend.fee);
+  return signBtcP2pkhUnchecked(spend, privateKey);
+}
+
+/**
+ * The signing itself, without the spend check. Internal — not part of the
+ * package API: it would sign away whatever an explorer failed to mention.
+ * Tests use it to sign fixed vectors whose funding transactions do not exist.
+ */
+export function signBtcP2pkhUnchecked(
+  spend: Omit<UnsignedBtcSpend, keyof SpendProof>,
+  privateKey: Uint8Array,
+): BtcTransaction {
   const pubkey = getPublicKey(privateKey); // compressed (33 bytes)
   const spentScript = scriptBtcP2pkhForPubkey(pubkey);
   const sequence = spend.sequence ?? BTC_RBF_SEQUENCE;

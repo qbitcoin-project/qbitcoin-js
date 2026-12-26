@@ -84,3 +84,19 @@ export function slashingTx(shape: SlashingShape): Uint8Array {
   const stated = stakes.flatMap((coins) => coins.slice(refunded.length).map(() => le(700, 8) + le(20, 1)));
   return bytes(`05${evidence.join('')}${old ? '' : stated.join('')}${body(outputs, refunded.map(input))}`);
 }
+
+// ─── Bitcoin ─────────────────────────────────────────────────────────
+
+/** A segwit transaction paying `outputs`, as `[satoshi, scriptPubKey]`. */
+export function segwitTx(outputs: ReadonlyArray<readonly [bigint, string]>): { raw: Uint8Array; txid: string } {
+  const head = '02000000';
+  const core =
+    list(['7e'.repeat(32) + le(4, 4) + vs('') + 'fdffffff']) +
+    list(outputs.map(([value, script]) => le(value, 8) + vs(script)));
+  const locktime = le(850_000, 4);
+  const witness = list([vs('30'.repeat(71)), vs('02'.repeat(33))]);
+  return {
+    raw: bytes(`${head}0001${core}${witness}${locktime}`),
+    txid: Buffer.from(sha256d(bytes(head + core + locktime)).reverse()).toString('hex'),
+  };
+}

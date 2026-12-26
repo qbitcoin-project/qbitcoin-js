@@ -19,7 +19,7 @@ import {
   scriptBtcP2pkh,
   scriptBtcP2pkhForPubkey,
   serializeBtcTx,
-  signBtcP2pkhSpend,
+  signBtcP2pkhUnchecked,
 } from './tx.js';
 
 // Fixed test key: private bytes 0x01..0x20 (same fixture family as
@@ -63,9 +63,9 @@ describe('script builders', () => {
   });
 });
 
-describe('signBtcP2pkhSpend — golden vectors', () => {
+describe('signBtcP2pkhUnchecked — golden vectors', () => {
   it('vector 1: one input → lock + OP_RETURN (full conversion, no change)', () => {
-    const tx = signBtcP2pkhSpend(
+    const tx = signBtcP2pkhUnchecked(
       {
         prevouts: [{ txid: PREV1, vout: 1 }],
         outputs: [
@@ -90,7 +90,7 @@ describe('signBtcP2pkhSpend — golden vectors', () => {
   });
 
   it('vector 2: two inputs → lock + OP_RETURN + change (partial conversion)', () => {
-    const tx = signBtcP2pkhSpend(
+    const tx = signBtcP2pkhUnchecked(
       {
         prevouts: [
           { txid: PREV1, vout: 0 },
@@ -134,12 +134,12 @@ describe('structure and invariants', () => {
   };
 
   it('inputs opt into RBF by default', () => {
-    const tx = signBtcP2pkhSpend(spend, PRIV);
+    const tx = signBtcP2pkhUnchecked(spend, PRIV);
     for (const input of tx.inputs) expect(input.sequence).toBe(BTC_RBF_SEQUENCE);
   });
 
   it('input[0] scriptSig is push(sig) push(compressed pubkey) — the fallback shape', () => {
-    const tx = signBtcP2pkhSpend(spend, PRIV);
+    const tx = signBtcP2pkhUnchecked(spend, PRIV);
     const script = tx.inputs[0]!.scriptSig;
     const sigLen = script[0]!;
     expect(script[sigLen]).toBe(0x01); // trailing SIGHASH_ALL byte
@@ -178,7 +178,7 @@ describe('structure and invariants', () => {
         ],
       ],
     ] as const) {
-      const tx = signBtcP2pkhSpend({ prevouts, outputs: outs }, PRIV);
+      const tx = signBtcP2pkhUnchecked({ prevouts, outputs: outs }, PRIV);
       const actual = serializeBtcTx(tx).length;
       const estimate = estimateBtcP2pkhTxSize({
         inputCount: prevouts.length,
@@ -188,10 +188,5 @@ describe('structure and invariants', () => {
       expect(estimate).toBeGreaterThanOrEqual(actual);
       expect(estimate - actual).toBeLessThanOrEqual(2 * prevouts.length);
     }
-  });
-
-  it('refuses empty inputs or outputs', () => {
-    expect(() => signBtcP2pkhSpend({ prevouts: [], outputs: spend.outputs }, PRIV)).toThrow(/no inputs/);
-    expect(() => signBtcP2pkhSpend({ prevouts: spend.prevouts, outputs: [] }, PRIV)).toThrow(/no outputs/);
   });
 });

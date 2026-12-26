@@ -272,6 +272,9 @@ export {
   type BtcMultisigLock,
 } from './btc/multisig.js';
 
+// What a Bitcoin spend really spends — checked before signing.
+export { readBtcSpentOutput } from './btc/funding.js';
+
 // Bitcoin transaction construction (upgrade flow: staging → lock spend).
 export {
   BTC_RBF_SEQUENCE,
